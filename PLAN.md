@@ -16,7 +16,7 @@ We're building a multimodal RAG: it answers questions from documents where the a
 | Parsing | Page text by OCR; 715 charts, pictures and tables cut out | Done |
 | Chunking | **One page = one chunk**, so a chart stays with its title and notes | Done |
 | Text embedding | mxbai-edge-colbert: 548,114 vectors, about 237 per page | Done |
-| Image embedding | Page pictures turned into vectors, to find charts by how they look | **Not yet: made at the start of step A** |
+| Image embedding | Page pictures turned into vectors, to find charts by how they look | Done |
 | Vector store | One SQLite file, `data/rag.db`, 992 MB, with pages, figures and vectors | Done |
 
 **Answering (every question)**
@@ -38,7 +38,7 @@ We're building a multimodal RAG: it answers questions from documents where the a
 | Retrieval: a correct page is in the top 3 | 78% | 95% |
 | Generation: answers that are correct | Not measured yet | 65%, about the best published system on this data |
 | Time per answer | about 90 s on this PC, nearly all generation | First word within 2 s on the GPU |
-| Users at once per GPU | Not measured yet | 2x default vLLM |
+| Users at once per GPU | 8 with default vLLM, 24 with the best settings, helped by repeated questions ([report](experiments/serving/results/2026-12-25-one-gpu/README.md)) | 2x default vLLM |
 
 **The two weak spots:** generation is slow without a GPU, and retrieval misses a correct page for about 1 question in 5.
 

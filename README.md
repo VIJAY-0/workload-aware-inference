@@ -4,6 +4,8 @@ Ask a question about documents full of charts and tables. The system finds the r
 
 The goal is to serve as many people at once as possible on each GPU, without worse answers. The full plan is in [PLAN.md](PLAN.md).
 
+**Latest result:** better settings let one GPU serve an estimated 2x as many people as the default (3x measured, helped by repeated questions), and the answers look just as good. See the [report](experiments/serving/results/2026-12-25-one-gpu/README.md).
+
 ## Two parts, each with its own setup
 
 | Part | What it does | Set up and run |
