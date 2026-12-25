@@ -24,9 +24,32 @@ class Model:
         return f"{self.name}@{self.revision[:12]}"
 
 
-# Finding pages
-TEXT_MODEL = Model("mixedbread-ai/mxbai-edge-colbert-v0-32m", "bb13a29ec9b1e7edd4ba8f7a0776c48b55cbad66")
-PICTURE_MODEL: Model | None = None  # chosen on the GPU; search uses text alone until then
+# Embedding models to choose from by their short name. A model that comes with its own code must be listed here.
+EMBEDDING_MODELS = {
+    "edge-colbert": Model("mixedbread-ai/mxbai-edge-colbert-v0-32m", "bb13a29ec9b1e7edd4ba8f7a0776c48b55cbad66"),
+    "tomoro-4b": Model("TomoroAI/tomoro-colqwen3-embed-4b", "13517a29e8c5e408f7f2684337ed407df3acb212", True),
+    "tomoro-8b": Model("TomoroAI/tomoro-colqwen3-embed-8b", "7901e21544bf360868ead6b384b37b3abdf119cf", True),
+}
+
+
+def chosen(variable: str, default: str) -> Model | None:
+    """A short name from the list, any other multi-vector model as name@revision, or none."""
+    choice = os.environ.get(variable) or default
+    if choice == "none":
+        return None
+    if choice in EMBEDDING_MODELS:
+        return EMBEDDING_MODELS[choice]
+    name, _, revision = choice.partition("@")
+    if not revision:
+        raise ValueError(f"{variable}={choice}: use {', '.join(EMBEDDING_MODELS)}, none, or name@revision")
+    return Model(name, revision)
+
+
+# Finding pages. Build the database and run the RAG with the same choice.
+TEXT_MODEL = chosen("RAG_TEXT_MODEL", "edge-colbert")
+if TEXT_MODEL is None:
+    raise ValueError("RAG_TEXT_MODEL can't be none: search always uses the text")
+PICTURE_MODEL = chosen("RAG_PICTURE_MODEL", "none")  # the image models need a GPU
 PICTURE_WEIGHT = 1.0  # how much picture search counts, against 1 for text search
 SEARCH_DEPTH = 50  # pages each kind of search returns
 

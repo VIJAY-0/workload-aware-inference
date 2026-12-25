@@ -11,7 +11,7 @@ The goal is to serve as many people at once as possible on each GPU, without wor
 | **The RAG** (`rag/`) | Answers questions | [rag/README.md](rag/README.md) |
 | **The optimising lab** (`experiments/`) | Measures the RAG and tunes the GPU | [experiments/README.md](experiments/README.md) |
 
-The lab uses the RAG, never the other way round. Both read the same database, `data/rag.db`, which isn't in git: copy it separately.
+The lab uses the RAG, never the other way round. Both read the same database, `data/rag.db`, which isn't in git: build it with `python -m rag.ingest`, or copy it.
 
 ## How it works
 

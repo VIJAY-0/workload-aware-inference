@@ -1,4 +1,4 @@
-from rag.figures import caption_box, choose, title_box
+from rag.figures import caption_box, choose, in_order, title_box
 
 
 def item(label, box, score=0.9):
@@ -24,3 +24,11 @@ def test_title_falls_back_to_the_highest_heading():
     assert title_box([low, high]) == high["box"]
     assert title_box([low, high, item("title", (0, 0.3, 1, 0.4))]) == (0, 0.3, 1, 0.4)
     assert title_box([]) is None
+
+
+def test_words_are_joined_in_reading_order():
+    def box(x, y):
+        return [(x, y), (x + 50, y), (x + 50, y + 30), (x, y + 30)]
+
+    boxes = [box(200, 8), box(0, 60), box(100, 12), box(0, 10)]
+    assert in_order(boxes, ["Receipts", "2017", "ANDA", "Monthly"]) == "Monthly ANDA Receipts 2017"

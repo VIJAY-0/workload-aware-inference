@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import io
+from typing import Sequence
 
+import numpy as np
 from PIL import Image
 
 from .config import FIGURE_MODEL
@@ -68,24 +70,38 @@ def jpeg(image: Image.Image) -> bytes:
     return buffer.getvalue()
 
 
-class FigureFinder:
-    """Reads titles with Windows' built-in text recognition, so documents can only be added on Windows."""
+def in_order(boxes: Sequence, texts: Sequence[str]) -> str:
+    """Join recognised words as they are read: line by line, each from left to right."""
+    lines: list[list[tuple]] = []
+    spans = [(min(y for _, y in b), max(y for _, y in b), min(x for x, _ in b), t) for b, t in zip(boxes, texts)]
+    for top, bottom, left, text in sorted(spans, key=lambda s: s[0] + s[1]):
+        if lines and lines[-1][0][0] < (top + bottom) / 2 < lines[-1][0][1]:
+            lines[-1].append((top, bottom, left, text))
+        else:
+            lines.append([(top, bottom, left, text)])
+    return " ".join(word[3] for line in lines for word in sorted(line, key=lambda s: s[2]))
 
+
+class FigureFinder:
     def __init__(self) -> None:
-        import winocr
+        import torch
+        from rapidocr import RapidOCR
         from transformers import AutoImageProcessor, AutoModelForObjectDetection
 
-        self.ocr = winocr
+        # Without the "max" limit it enlarges short, wide titles, which splits them into pieces.
+        self.ocr = RapidOCR(params={"Global.log_level": "error", "Global.use_cls": False,
+                                    "Det.limit_type": "max", "Det.limit_side_len": 1280})
+        self.device = "cuda" if torch.cuda.is_available() else "cpu"
         where = {"pretrained_model_name_or_path": FIGURE_MODEL.name, "revision": FIGURE_MODEL.revision}
         self.processor = AutoImageProcessor.from_pretrained(**where)
-        self.model = AutoModelForObjectDetection.from_pretrained(**where).eval()
+        self.model = AutoModelForObjectDetection.from_pretrained(**where).eval().to(self.device)
 
     def detect(self, images: list[Image.Image]) -> list[list[dict]]:
         """Every labelled box on each page: titles, text, captions, pictures, tables and so on."""
         import torch
 
         with torch.inference_mode():
-            output = self.model(**self.processor(images=images, return_tensors="pt"))
+            output = self.model(**self.processor(images=images, return_tensors="pt").to(self.device))
         names = self.model.config.id2label
         return [[{"label": names[int(label)].lower(), "score": round(float(score), 3),
                   "box": tuple(round(min(1.0, max(0.0, float(v))), 4) for v in box)}
@@ -100,7 +116,8 @@ class FigureFinder:
         # Text recognition misses words that touch the edge, so add a plain border.
         framed = Image.new("RGB", (crop.width + 80, crop.height + 80), crop.getpixel((0, 0)))
         framed.paste(crop, (40, 40))
-        return " ".join(line["text"] for line in self.ocr.recognize_pil_sync(framed, "en")["lines"]).strip()[:200]
+        found = self.ocr(np.asarray(framed)[:, :, ::-1])  # it expects blue, green, red
+        return in_order(found.boxes, found.txts).strip()[:200] if found.txts else ""
 
     def figures(self, image: Image.Image, found: list[dict]) -> list[dict]:
         """The page's figures, ready to store."""

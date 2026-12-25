@@ -5,9 +5,9 @@ numpy==2.5.5
 onnxruntime==1.32.0
 pillow==13.0.0
 pyarrow==27.0.0
+rapidocr==3.10.1
 sentence-transformers==6.3.0
 tokenizers==0.23.3
 torch==2.16.0+cpu
 torchvision==0.29.2+cpu
 transformers==5.27.1
-winocr==0.0.15; sys_platform == "win32"

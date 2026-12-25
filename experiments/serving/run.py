@@ -2,8 +2,8 @@
 
 Finished parts are skipped, so an interrupted run continues where it stopped. Normally started by gpu.sh.
 Run: python -m experiments.serving.run full
-     python -m experiments.serving.run embed     (image embeddings of every page, instead of the speed test)
-     python -m experiments.serving.run trial     (a few minutes of both, to check that everything works)
+     python -m experiments.serving.run build     (make rag.db: download, prepare, embed)
+     python -m experiments.serving.run trial     (a few minutes, to check that both engines work)
 """
 
 from __future__ import annotations
@@ -31,7 +31,7 @@ from rag.config import DATA, ROOT
 from rag.store import Store
 
 from . import report
-from .embed import embed
+from .build import build
 from .load import RAMP, connect, each_once, level, summarise
 from .setups import IMAGES, PORT, SETUPS, USERS, Setup
 
@@ -242,22 +242,25 @@ def run(name: str, setups: list[Setup], users: tuple[int, ...], seconds: float, 
     return failed
 
 
-def run_embed(folder: Path, workload: list[dict], trial: bool) -> list[str]:
-    here = folder / "image-embeddings"
-    here.mkdir(exist_ok=True)
-    log.info("Image embeddings of %s", "a few pages" if trial else "every page")
+def run_build(folder: Path, workload: list[dict]) -> list[str]:
     try:
-        with gpu_log(here):
-            embed(here, workload, trial)
+        with gpu_log(folder):
+            build(folder, workload)
     except Exception:
-        log.exception("  The image embeddings failed")
-        return [here.name]
+        log.exception("The build failed. Start it again to continue where it stopped")
+        return ["build"]
     return []
+
+
+def check_database(workload: list[dict]) -> None:
+    pictures = Store().page_picture
+    if not all(pictures(p) for q in workload for p in q["pages"]):
+        raise SystemExit("rag.db is missing pages. Finish it first: gpu.sh start build")
 
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("kind", choices=("trial", "full", "embed"))
+    parser.add_argument("kind", choices=("build", "trial", "full"))
     parser.add_argument("--name", help="folder for the results; the same name continues an earlier run")
     parser.add_argument("--only", nargs="+", choices=[s.name for s in SETUPS], help="run only these setups")
     parser.add_argument("--seconds", type=float, default=60, help="counted time for each number of users")
@@ -275,11 +278,13 @@ def main() -> None:
     save(folder / f"environment_{time.strftime('%Y%m%d_%H%M%S')}.json", environment())
     workload = json.loads(WORKLOAD.read_text(encoding="utf-8"))
     setups = [s for s in SETUPS if not args.only or s.name in args.only]
+    if args.kind != "build":
+        check_database(workload)
     if args.kind == "trial":  # both engines, briefly
         setups = [s for s in setups if args.only or s.name in ("0-default", "5-sglang")]
-        failed = run(name, setups, (1, 4), 10, workload[:12]) + run_embed(folder, workload, trial=True)
-    elif args.kind == "embed":
-        failed = run_embed(folder, workload, trial=False)
+        failed = run(name, setups, (1, 4), 10, workload[:12])
+    elif args.kind == "build":
+        failed = run_build(folder, workload)
     else:
         failed = run(name, setups, USERS, args.seconds, workload)
     log.info("Finished. %s Results: %s", f"Failed: {', '.join(failed)}." if failed else "Everything worked.", folder)

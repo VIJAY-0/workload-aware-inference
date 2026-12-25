@@ -16,7 +16,7 @@ We're building a multimodal RAG: it answers questions from documents where the a
 | Parsing | Page text by OCR; 715 charts, pictures and tables cut out | Done |
 | Chunking | **One page = one chunk**, so a chart stays with its title and notes | Done |
 | Text embedding | mxbai-edge-colbert: 548,114 vectors, about 237 per page | Done |
-| Image embedding | Page pictures turned into vectors, to find charts by how they look | **Not yet: made at the end of step A** |
+| Image embedding | Page pictures turned into vectors, to find charts by how they look | **Not yet: made at the start of step A** |
 | Vector store | One SQLite file, `data/rag.db`, 992 MB, with pages, figures and vectors | Done |
 
 **Answering (every question)**
@@ -63,11 +63,11 @@ One question can involve several kinds: 97 infographics, 88 tables, 71 charts, 4
 
 ## 4. What happens next
 
-**Step A. Tune generation on one GPU, then make the image embeddings (about 5 hours, $11).**
-- The speed test needs no new embeddings. The text embeddings already found 3 pages for each question, and the GPU reads those page pictures and writes the answers.
+**Step A. Build the database on one GPU, then tune generation there (about 5 hours, $11).**
+- **First, one command builds everything on the GPU machine:** download the documents, prepare the pages and figures, make the text and image embeddings. You choose the embedding models; the image one is `tomoro-colqwen3-embed-4b` unless you change it (its licence allows business use).
+- **Then the speed test.** The 3 pages for each question were already chosen by text search, so every setup gets the same ones. The GPU reads those page pictures and writes the answers.
 - Simulated users ask with 1 to 128 questions going at once.
 - We compare vLLM's default settings with a compressed model, smaller page pictures, reuse of pages already read, bigger reading steps, and SGLang.
-- **After the speed test, on the same machine:** make image embeddings for all 2,313 pages with `tomoro-colqwen3-embed-4b` (its licence allows business use) and save them in `rag.db`. It runs separately, so it can't disturb the speed results. Up to 1.9 GB, about 30 to 60 minutes.
 - **Result:** how many users one GPU can serve, before and after tuning. At 2x or more, we go on to several GPUs.
 
 **Step B. Improve retrieval and answers (about 4 hours, $9).**
@@ -88,10 +88,10 @@ GPU hours and costs are estimates. You approve each paid step.
 | # | Who | Action |
 |---|---|---|
 | 1 | You | Push the repo to a private GitHub repo |
-| 2 | You | Start an AWS `g6e.2xlarge`, clone the repo, copy `data/rag.db` into its `data` folder |
-| 3 | You | Run `gpu.sh setup`, then `gpu.sh start trial`, and send me the last log lines |
-| 4 | Me | Check the trial, which tries both engines and 8 image embeddings, and fix any problem |
-| 5 | You | Run `gpu.sh start full` (up to 3 hours, in the background), then `gpu.sh start embed`; copy the results and the new `rag.db` back; stop the machine |
+| 2 | You | Start an AWS `g6e.2xlarge` and clone the repo |
+| 3 | You | Run `gpu.sh setup`, then `gpu.sh start build`, then `gpu.sh start trial`, and send me the last log lines |
+| 4 | Me | Check the build and the trial, and fix any problem |
+| 5 | You | Run `gpu.sh start full` (up to 3 hours, in the background); copy the results and the new `rag.db` back; stop the machine |
 | 6 | Me | Study the logs, compare 50 answers from the default and best setups, and tell you yes or no |
 
 Exact commands are in [experiments/serving/README.md](experiments/serving/README.md).
@@ -101,7 +101,7 @@ Exact commands are in [experiments/serving/README.md](experiments/serving/README
 - **Before the paid run:** the trial must end with "Everything worked."
 - **After it:** the default setup, run at the start and again at the end, must give similar results. If not, the comparison can't be trusted.
 - **Answers:** the best setup may have at most 2 more wrong answers out of 50 than the default.
-- **Image embeddings:** every page has them exactly once, and the text embeddings are unchanged.
+- **Image embeddings:** every page has them exactly once, and searching with them finds a correct page for at least half the questions.
 
 ---
 
@@ -162,7 +162,7 @@ Text and figure sizes are measured. Picture vectors are calculated from the GPU 
 
 **Why not a remote database?** At 3 GB with one web server, it would add cost and a network trip to every search. If we later need several web servers or millions of pages, all database code sits in one file (`rag/store.py`), so switching to PostgreSQL changes only that file.
 
-**Building it needs Windows for now**, because the figure titles are read with Windows' text recognition. The GPU server simply gets the finished `rag.db`.
+**Building it is one command**, `python -m rag.ingest`, on Windows or Linux. On the GPU machine, `gpu.sh start build` runs it with logs and checks.
 
 **Test questions stay out of it.** They belong to the experiments, not the product.
 
@@ -183,7 +183,7 @@ rag/                    THE PRODUCT: only what's needed to run it
 
 experiments/            MEASURING AND TUNING, never needed to run the product
   quality/              test questions, scoring, choosing settings
-  serving/              GPU tuning and image embeddings (step A)
+  serving/              building the database on the GPU, and GPU tuning (step A)
 
 tests/rag, tests/experiments
 ```

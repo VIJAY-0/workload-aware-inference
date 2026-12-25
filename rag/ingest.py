@@ -1,4 +1,4 @@
-"""Add documents to the database: page pictures and text, then figures, then vectors.
+"""Build the database from nothing: download the documents, then add pages, figures and vectors.
 
 Finished work is skipped, so it can be stopped and run again, and a new model only adds its own vectors.
 Run: python -m rag.ingest
@@ -88,13 +88,11 @@ def add_figures(store: Store) -> None:
             store.add_figures(page_id, finder.figures(image, found))
 
 
-def add_vectors(store: Store, model: Model, kind: str, embedder: Embedder | None = None,
-                only: Sequence[int] | None = None) -> None:
-    """For every page that has none from this model yet, or for those of `only`."""
-    todo = [p for p in store.pages_without_vectors(model.key) if only is None or p in only]
+def add_vectors(store: Store, model: Model, kind: str) -> None:
+    todo = store.pages_without_vectors(model.key)
     if not todo:
         return
-    embedder = embedder or Embedder(model)
+    embedder = Embedder(model)
     for page_ids in in_batches(f"{kind} vectors", todo, 128 if kind == "text" else 8):
         if kind == "text":
             inputs = [page_text(p["title"], p["text"]) for p in store.pages(page_ids)]
@@ -103,17 +101,25 @@ def add_vectors(store: Store, model: Model, kind: str, embedder: Embedder | None
         store.add_vectors(model.key, dict(zip(page_ids, embedder.pages(inputs, 16 if kind == "text" else 1))))
 
 
-def main() -> None:
-    logging.basicConfig(level=logging.INFO, format="%(message)s")
-    store = Store(create=True)
+def build(store: Store) -> None:
+    log.info("1. Download the documents and add their pages")
     add_pages(store, fda_pages())
+    log.info("2. Find the charts, pictures and tables")
     add_figures(store)
+    log.info("3. Text embeddings with %s", TEXT_MODEL.name)
     add_vectors(store, TEXT_MODEL, "text")
+    log.info("4. Image embeddings with %s", PICTURE_MODEL.name if PICTURE_MODEL else "nothing: no model chosen")
     if PICTURE_MODEL:
         add_vectors(store, PICTURE_MODEL, "picture")
     for key, value in {"source": f"{DATASET}@{REVISION}", "figure model": FIGURE_MODEL.key,
                        "updated": date.today().isoformat()}.items():
         store.set_info(key, value)
+
+
+def main() -> None:
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    store = Store(create=True)
+    build(store)
     print(store.summary())
 
 

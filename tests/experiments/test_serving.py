@@ -1,6 +1,5 @@
 import asyncio
 import csv
-import io
 import json
 import sys
 from contextlib import contextmanager
@@ -11,9 +10,11 @@ import pytest
 from PIL import Image
 from aiohttp import web
 
-from experiments.serving import embed, gpu_log, report, run
+from experiments.serving import build, gpu_log, report, run
 from experiments.serving.load import each_once, level, summarise
 from experiments.serving.setups import SETUPS
+from rag import ingest
+from rag.config import Model
 from rag.store import Store
 
 FIRST, GAP, PIECES = 0.3, 0.02, 6
@@ -208,39 +209,39 @@ def test_a_whole_run_saves_everything_and_continues(tmp_path, monkeypatch):
 class FakeEmbedder:
     """Page and question n both point in direction n, so question n must find page n."""
 
-    broken, seen = False, []
+    broken = False
 
     def __init__(self, model):
         pass
 
     def pages(self, inputs, batch):
-        self.seen.extend(image.width for image in inputs)
-        return [np.eye(20)[[0 if self.broken else image.width - 1]] for image in inputs]
+        return [np.eye(20)[[0 if self.broken or isinstance(i, str) else i.width - 1]] for i in inputs]
 
     def question(self, text):
         return np.eye(20)[[int(text)]]
 
 
-def test_image_embeddings_are_made_once_and_checked(tmp_path, monkeypatch):
-    store = Store(tmp_path / "rag.db", create=True)
-    store.add_document("d", "d")
-    for n in range(12):
-        picture = io.BytesIO()
-        Image.new("RGB", (n + 1, 5)).save(picture, "JPEG")
-        store.add_page("d", n + 1, "", n + 1, 5, picture.getvalue())
-    workload = [{"question_id": n, "question": str(n), "relevant_pages": [n]} for n in range(12)]
-    monkeypatch.setattr(embed, "Store", lambda: store)
-    monkeypatch.setattr(embed, "Embedder", FakeEmbedder)
-    monkeypatch.setattr(FakeEmbedder, "seen", [])
+def test_a_build_makes_everything_and_checks_the_image_embeddings(tmp_path, monkeypatch):
+    def pages():
+        for n in range(12):
+            yield ingest.Page("d", n + 1, "", lambda n=n: Image.new("RGB", (n + 1, 5)))
 
-    embed.embed(tmp_path, workload, trial=True)
-    assert FakeEmbedder.seen == list(range(1, 9))
-    embed.embed(tmp_path, workload, trial=False)
-    assert FakeEmbedder.seen == list(range(1, 13))  # only the four that were missing
+    monkeypatch.setattr(ingest, "fda_pages", pages)
+    monkeypatch.setattr(ingest, "FigureFinder", lambda: SimpleNamespace(detect=lambda images: images,
+                                                                        figures=lambda image, found: []))
+    for module in (ingest, build):
+        monkeypatch.setattr(module, "Embedder", FakeEmbedder)
+        monkeypatch.setattr(module, "PICTURE_MODEL", Model("pictures", "x"))
+    workload = [{"question_id": n, "question": str(n), "relevant_pages": [n]} for n in range(12)]
+
+    monkeypatch.setattr(build, "Store", lambda create: Store(tmp_path / "good.db", create))
+    for _ in range(2):  # the second time finds nothing left to do
+        build.build(tmp_path, workload)
+    assert "12 pages, 12 vectors from pictures@x" in Store(tmp_path / "good.db").summary()
     rows = [json.loads(r) for r in (tmp_path / "rankings.jsonl").read_text().splitlines()]
     assert [r["value"]["picture"][0] for r in rows] == list(range(12))
 
     monkeypatch.setattr(FakeEmbedder, "broken", True)
-    monkeypatch.setattr(embed, "MODEL", embed.Model("broken", "x"))
+    monkeypatch.setattr(build, "Store", lambda create: Store(tmp_path / "bad.db", create))
     with pytest.raises(RuntimeError, match="too few"):
-        embed.embed(tmp_path, workload, trial=False)
+        build.build(tmp_path, workload)
