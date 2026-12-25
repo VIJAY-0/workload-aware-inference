@@ -188,6 +188,8 @@ experiments/            MEASURING AND TUNING, never needed to run the product
 tests/rag, tests/experiments
 ```
 
+**Two setups:** the RAG installs alone from `rag/requirements.txt`. The lab has its own: `experiments/requirements.txt` on your computer, `experiments/serving/gpu.sh setup` on the GPU machine. Each folder has a README.
+
 **Rule:** `experiments` may use `rag`, but `rag` never uses `experiments`. A test enforces it.
 
 **Three commands run everything:**
