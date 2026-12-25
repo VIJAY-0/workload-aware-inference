@@ -1,4 +1,6 @@
 .venv/
+.venv-gpu/
+results-*.tar.gz
 /data/
 /models/
 __pycache__/

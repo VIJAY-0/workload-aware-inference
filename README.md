@@ -34,6 +34,7 @@ On another computer, copy `data/rag.db` instead of building it. To use another a
 |---|---|
 | `rag/` | The product. Settings are in `config.py`; only `store.py` touches the database |
 | `experiments/quality/` | Test questions, scoring, and choosing search settings |
+| `experiments/serving/` | GPU tuning: [how to run it](experiments/serving/README.md) |
 | `tests/` | `python -m pytest` |
 
 `experiments` uses `rag`, never the other way round.

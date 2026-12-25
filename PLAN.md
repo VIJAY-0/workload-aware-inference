@@ -136,7 +136,7 @@ Search scores are nDCG@10 on this data: how well the top 10 pages are ordered, 1
 |---|---|---|---|
 | Text search | mxbai-edge-colbert 32M | Same | 62.6; an 8B model gets 62.4 |
 | Picture search | None yet | tomoro-colqwen3 4B | Licence allows business use; no score on this data yet. The best published one (nemotron 3B, 67.6) is research-only |
-| Re-ranking | mxbai-rerank-xsmall | zerank-2 4B | Small one: correct page in top 3 rose from 83% to 91% on the 100 tuning questions. zerank-2 added 11.3 points in published tests |
+| Re-ranking | mxbai-rerank-xsmall | zerank-2 4B | The small one looked good on the 100 tuning questions (correct page in top 3: 83% to 91%) but **did not help on the 264 final ones (78.8% to 78.0%)**, so it must be replaced or dropped in stage 5. zerank-2 added 11.3 points in published tests |
 | Answers | Qwen3-VL-2B | Qwen3-VL-8B, compared with 30B and 32B in stage 5 | 8B leaves the most room for users |
 | Figure finder | docling-layout-heron | Same | Nearly all correct on 50 pages |
 
@@ -160,12 +160,12 @@ Simulated users send our 364 questions, each with its 3 pages, to **one L40S run
 |---|---|---|
 | 0 | **Starting point:** vLLM with default settings | - |
 | 1 | Compressed model (FP8) | More users fit |
-| 2 | Page pictures at 3/4, then half size | Less to read |
+| 2 | Page pictures at 3/4, or half size | Less to read |
 | 3 | Same pages always in the same order | More reuse of pages already read |
-| 4 | Reading long inputs in tuned pieces | Fewer pauses for other users |
-| 5 | Best setup on SGLang instead of vLLM | Shows the better server |
+| 4 | Reading more per step: 8,192 or 16,384 tokens instead of 2,048 | Shorter waits for the first word |
+| 5 | The same setup as 3 on SGLang | Shows the better server |
 
-Each runs with 1, 8, 16, 32, 64 and 128 users, until it is too slow.
+Each runs with 1, 8, 16, 24, 32, 48, 64, 96 and 128 users, until it is too slow. The starting point runs again at the end, to show normal variation.
 
 **Decision:** **yes** at 2x the users or more; **partly** at 1.3x to 2x, and you decide; **no** below 1.3x, and we don't pay for more GPUs. Answers must stay as good: at most 2 extra wrong out of 50 that I check, 25 of them about charts and tables.
 
@@ -191,18 +191,12 @@ Each runs with 1, 8, 16, 32, 64 and 128 users, until it is too slow.
 | Time to first word | The wait for 95% of users | under 2 s |
 | Writing speed | Time per word piece after the first | under 50 ms |
 | Cost per 1,000 questions | GPU cost only | half the starting point |
-| Found in top 3 | A correct page reaches the answer model | 95% (text search alone: 78.8%) |
+| Found in top 3 | A correct page reaches the answer model | 95% (now: 78.0%, or 78.8% without the re-ranker) |
 | Answer correct | Agrees with the reference | 65%, about the best published system on this data |
 | Right figure shown | The chart is the one that answers it | 90% |
 
 I proposed these targets. The speed and user targets may change after the first measurement.
 
-## 12. Next: prepare stage 4 (free, no GPU)
+## 12. Next: run stage 4
 
-1. Save the 364 questions with their 3 pages as ready-to-send requests, made by `request_body` in `rag/answer.py`.
-2. Write the simulated users, and check the timing against a fake server with known delays.
-3. Write one script that runs every setup in section 8 and continues if interrupted. The starting point runs twice, to show normal variation.
-
-## 13. What stage 4 needs
-
-An AWS `g6e.2xlarge` (L40S 48 GB) with Ubuntu, NVIDIA drivers and 200 GB of disk, once the scripts are ready. After each session, *stop* it, don't *terminate* it: stopping keeps the disk, though AWS still charges a little for it.
+The scripts are ready and rehearsed against a fake server. The steps are in [experiments/serving/README.md](experiments/serving/README.md).
