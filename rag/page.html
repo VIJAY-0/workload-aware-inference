@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ask the documents</title>
+<style>
+  :root { color-scheme: light dark; --line: light-dark(#d5d9de, #3a4048); --soft: light-dark(#59636e, #a3adb8);
+          --back: light-dark(#fff, #15181c); --link: light-dark(#0b5cad, #7db7f5); }
+  body { font: 17px/1.55 system-ui, sans-serif; max-width: 780px; margin: 0 auto; padding: 32px 20px;
+         background: var(--back); }
+  h1 { font-size: 24px; margin: 0 0 4px; }
+  .soft { color: var(--soft); font-size: 14px; }
+  form { display: flex; gap: 8px; margin: 20px 0 28px; }
+  input { flex: 1; min-width: 0; font: inherit; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; }
+  button { font: inherit; padding: 10px 18px; border: 0; border-radius: 8px; background: #0b5cad; color: #fff; }
+  button:disabled { opacity: .5; }
+  figure { margin: 24px 0; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+  figure img { display: block; width: 100%; background: #fff; }
+  figcaption { padding: 12px 16px; border-top: 1px solid var(--line); }
+  a { color: var(--link); }
+  .sources { border-top: 1px solid var(--line); padding: 12px 0 0 20px; }
+</style>
+<h1>Ask the documents</h1>
+<div class="soft">50 US Food and Drug Administration slide decks and 2 medical books</div>
+<form><input name="question" maxlength="1000" required aria-label="Question" placeholder="Ask a question">
+<button>Ask</button></form>
+<main aria-live="polite"></main>
+<script>
+const form = document.querySelector("form"), main = document.querySelector("main");
+// Text is always added as text, never as HTML, so a document can't inject code into the page.
+const add = (parent, tag, text, set = {}) => {
+  const node = Object.assign(document.createElement(tag), set);
+  if (text) node.textContent = text;
+  parent.append(node);
+  return node;
+};
+const link = (parent, result, number) => {
+  const source = result.sources.find(s => s.number === number);
+  if (source) { parent.append(" "); add(parent, "a", `[${number}]`, { href: source.image, target: "_blank",
+    title: `${source.document}, page ${source.page}` }); }
+};
+function draw(result) {
+  main.replaceChildren();
+  const cited = new Set();
+  for (const block of result.blocks) {
+    if (block.type === "text") {
+      const p = add(main, "p", block.text);
+      block.sources.forEach(n => { cited.add(n); link(p, result, n); });
+    } else {
+      cited.add(block.source);
+      const box = add(main, "figure");
+      add(box, "img", "", { src: block.image, alt: block.title || "Figure from the document" });
+      const words = add(box, "figcaption");
+      if (block.title) add(words, "strong", block.title);
+      link(words, result, block.source);
+      if (block.explanation) add(words, "div", block.explanation);
+    }
+  }
+  const list = add(main, "ul", "", { className: "sources soft" });
+  for (const s of result.sources) {
+    const item = add(list, "li");
+    add(item, "a", `[${s.number}] ${s.document}, page ${s.page}`, { href: s.image, target: "_blank" });
+    if (!cited.has(s.number)) item.append(" (looked at, not used)");
+  }
+  const times = Object.entries(result.seconds).map(([step, s]) => `${step} ${s.toFixed(1)} s`);
+  add(main, "div", times.join(", "), { className: "soft" });
+}
+form.onsubmit = async event => {
+  event.preventDefault();
+  const button = form.querySelector("button"), question = form.question.value;
+  button.disabled = true;
+  main.replaceChildren();
+  add(main, "p", "Finding and reading pages. On this PC it takes a minute or two.", { className: "soft" });
+  try {
+    const response = await fetch("/ask", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ question }) });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error);
+    draw(result);
+  } catch (problem) {
+    main.replaceChildren();
+    add(main, "p", `That didn't work: ${problem.message}`);
+  }
+  button.disabled = false;
+};
+</script>
+</html>
