@@ -1,0 +1,14 @@
+--extra-index-url https://download.pytorch.org/whl/cpu
+huggingface_hub==2.8.0
+numpy==2.5.5
+onnxruntime==1.32.0
+pandas==3.1.2
+pillow==13.0.0
+pyarrow==27.0.0
+pytest==9.2.0
+sentence-transformers==6.3.0
+tokenizers==0.23.3
+torch==2.16.0+cpu
+torchvision==0.29.2+cpu
+transformers==5.27.1
+winocr==0.0.15; sys_platform == "win32"
