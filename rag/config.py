@@ -16,6 +16,7 @@ os.environ.setdefault("HF_HOME", str(ROOT / "models" / "hf"))  # where models ar
 class Model:
     name: str
     revision: str  # pinned, so a model can't change under us
+    custom_code: bool = False  # the model comes with its own Python code, which has to be run to load it
 
     @property
     def key(self) -> str:

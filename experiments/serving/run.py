@@ -2,7 +2,8 @@
 
 Finished parts are skipped, so an interrupted run continues where it stopped. Normally started by gpu.sh.
 Run: python -m experiments.serving.run full
-     python -m experiments.serving.run trial     (a few minutes, to check that everything works)
+     python -m experiments.serving.run embed     (image embeddings of every page, instead of the speed test)
+     python -m experiments.serving.run trial     (a few minutes of both, to check that everything works)
 """
 
 from __future__ import annotations
@@ -30,6 +31,7 @@ from rag.config import DATA, ROOT
 from rag.store import Store
 
 from . import report
+from .embed import embed
 from .load import RAMP, connect, each_once, level, summarise
 from .setups import IMAGES, PORT, SETUPS, USERS, Setup
 
@@ -213,9 +215,9 @@ async def measure(setup: Setup, folder: Path, bodies: dict[int, bytes], users: t
         watcher.cancel()
 
 
-def run(name: str, setups: list[Setup], users: tuple[int, ...], seconds: float, workload: list[dict]) -> bool:
+def run(name: str, setups: list[Setup], users: tuple[int, ...], seconds: float, workload: list[dict]) -> list[str]:
+    """Returns the names of the setups that failed."""
     folder = DATA / "serving" / "runs" / name
-    save(folder / f"environment_{time.strftime('%Y%m%d_%H%M%S')}.json", environment())
     store, failed = Store(), []
     for number, setup in enumerate(setups, 1):
         here = folder / setup.name
@@ -237,14 +239,25 @@ def run(name: str, setups: list[Setup], users: tuple[int, ...], seconds: float, 
             log.exception("  %s failed; see %s. Going on to the next.", setup.name, here / "server.log")
             failed.append(setup.name)
         report.write(folder)
-    log.info("Finished. %s Report: %s", f"Failed: {', '.join(failed)}." if failed else "Everything worked.",
-             folder / "report.md")
-    return not failed
+    return failed
+
+
+def run_embed(folder: Path, workload: list[dict], trial: bool) -> list[str]:
+    here = folder / "image-embeddings"
+    here.mkdir(exist_ok=True)
+    log.info("Image embeddings of %s", "a few pages" if trial else "every page")
+    try:
+        with gpu_log(here):
+            embed(here, workload, trial)
+    except Exception:
+        log.exception("  The image embeddings failed")
+        return [here.name]
+    return []
 
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("kind", choices=("trial", "full"))
+    parser.add_argument("kind", choices=("trial", "full", "embed"))
     parser.add_argument("--name", help="folder for the results; the same name continues an earlier run")
     parser.add_argument("--only", nargs="+", choices=[s.name for s in SETUPS], help="run only these setups")
     parser.add_argument("--seconds", type=float, default=60, help="counted time for each number of users")
@@ -254,17 +267,23 @@ def main() -> None:
         parser.error("The name can only have letters, numbers, - and _")
     folder = DATA / "serving" / "runs" / name
     folder.mkdir(parents=True, exist_ok=True)
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s",
+    logging.basicConfig(level=logging.WARNING, format="%(asctime)s %(levelname)s %(message)s",
                         handlers=[logging.FileHandler(folder / "run.log", encoding="utf-8"), logging.StreamHandler()])
+    for ours in ("run", "rag"):  # other libraries only report problems
+        logging.getLogger(ours).setLevel(logging.INFO)
     signal.signal(signal.SIGTERM, lambda *_: sys.exit("Stopped"))  # lets the server shut down properly
+    save(folder / f"environment_{time.strftime('%Y%m%d_%H%M%S')}.json", environment())
     workload = json.loads(WORKLOAD.read_text(encoding="utf-8"))
     setups = [s for s in SETUPS if not args.only or s.name in args.only]
     if args.kind == "trial":  # both engines, briefly
         setups = [s for s in setups if args.only or s.name in ("0-default", "5-sglang")]
-        ok = run(name, setups, (1, 4), 10, workload[:12])
+        failed = run(name, setups, (1, 4), 10, workload[:12]) + run_embed(folder, workload, trial=True)
+    elif args.kind == "embed":
+        failed = run_embed(folder, workload, trial=False)
     else:
-        ok = run(name, setups, USERS, args.seconds, workload)
-    sys.exit(0 if ok else 1)
+        failed = run(name, setups, USERS, args.seconds, workload)
+    log.info("Finished. %s Results: %s", f"Failed: {', '.join(failed)}." if failed else "Everything worked.", folder)
+    sys.exit(1 if failed else 0)
 
 
 if __name__ == "__main__":

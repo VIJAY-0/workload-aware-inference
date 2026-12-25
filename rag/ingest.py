@@ -7,6 +7,7 @@ Run: python -m rag.ingest
 from __future__ import annotations
 
 import io
+import logging
 import time
 from dataclasses import dataclass
 from datetime import date
@@ -20,6 +21,7 @@ from .figures import FigureFinder, jpeg
 from .store import Store
 
 DATASET, REVISION = "vidore/vidore_v3_pharmaceuticals", "3abd4aa8a9445fb5538a78a19ba50bd57bd22b5c"
+log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -59,7 +61,7 @@ def add_pages(store: Store, pages: Iterator[Page]) -> None:
         store.add_document(page.doc_id, page.doc_id.replace("_", " "))
         store.add_page(page.doc_id, page.number, page.text, *image.size, jpeg(image))
         added += 1
-    print(f"{added} pages added", flush=True)
+    log.info("%d pages added", added)
 
 
 def in_batches(name: str, items: Sequence[int], size: int) -> Iterator[Sequence[int]]:
@@ -68,7 +70,7 @@ def in_batches(name: str, items: Sequence[int], size: int) -> Iterator[Sequence[
         yield items[at : at + size]
         done = min(at + size, len(items))
         left = (time.time() - start) / done * (len(items) - done) / 60
-        print(f"{name}: {done}/{len(items)} pages, about {left:.0f} min left", flush=True)
+        log.info("  %s: %d/%d pages, about %.0f min left", name, done, len(items), left)
 
 
 def open_picture(store: Store, page_id: int) -> Image.Image:
@@ -86,11 +88,13 @@ def add_figures(store: Store) -> None:
             store.add_figures(page_id, finder.figures(image, found))
 
 
-def add_vectors(store: Store, model: Model, kind: str) -> None:
-    todo = store.pages_without_vectors(model.key)
+def add_vectors(store: Store, model: Model, kind: str, embedder: Embedder | None = None,
+                only: Sequence[int] | None = None) -> None:
+    """For every page that has none from this model yet, or for those of `only`."""
+    todo = [p for p in store.pages_without_vectors(model.key) if only is None or p in only]
     if not todo:
         return
-    embedder = Embedder(model)
+    embedder = embedder or Embedder(model)
     for page_ids in in_batches(f"{kind} vectors", todo, 128 if kind == "text" else 8):
         if kind == "text":
             inputs = [page_text(p["title"], p["text"]) for p in store.pages(page_ids)]
@@ -100,6 +104,7 @@ def add_vectors(store: Store, model: Model, kind: str) -> None:
 
 
 def main() -> None:
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
     store = Store(create=True)
     add_pages(store, fda_pages())
     add_figures(store)

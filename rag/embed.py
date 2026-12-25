@@ -18,7 +18,7 @@ class Embedder:
     def __init__(self, model: Model) -> None:
         from sentence_transformers import MultiVectorEncoder
 
-        self.model = MultiVectorEncoder(model.name, revision=model.revision)
+        self.model = MultiVectorEncoder(model.name, revision=model.revision, trust_remote_code=model.custom_code)
 
     def question(self, text: str) -> np.ndarray:
         return self.model.encode_query([text], convert_to_numpy=True, show_progress_bar=False)[0]
