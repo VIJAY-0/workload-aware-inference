@@ -33,8 +33,8 @@ On another computer, copy `data/rag.db` instead of building it. To use another a
 | Folder | Contents |
 |---|---|
 | `rag/` | The product. Settings are in `config.py`; only `store.py` touches the database |
-| `experiments/quality/` | Test questions, scoring, and choosing search settings |
-| `experiments/serving/` | GPU tuning: [how to run it](experiments/serving/README.md) |
+| `experiments/quality/` | Test questions, scoring, and choosing search settings. [How reliable the answers are](experiments/quality/answer_check.md) |
+| `experiments/serving/` | GPU tuning and image embeddings: [how to run it](experiments/serving/README.md) |
 | `tests/` | `python -m pytest` |
 
 `experiments` uses `rag`, never the other way round.

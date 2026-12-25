@@ -1,22 +1,113 @@
-# The complete plan: a clean multimodal RAG, then tuned for many users on GPUs
+# What's done and what happens next, in RAG terms
 
-## 1. Context and goal
+## Context
 
-People ask questions about documents full of charts and tables. The system finds the right pages, looks at them, and answers with the actual chart or table shown. **Main goal: serve as many people at once as possible on each GPU, without worse answers.**
+We're building a multimodal RAG: it answers questions from documents where the answer is often inside a chart or table. The main goal is to serve as many people as possible on each GPU, without worse answers.
 
-| Stage | What | Result | GPU hours | Status |
-|---|---|---|---|---|
-| 1 | Data | Pages, text, figures, questions | 0 | **Done** |
-| 2 | First working RAG | Question to webpage, small models | 0 | **Done** |
-| 3 | Clean RAG and one database | A tidy `rag` folder and one data file | 0 | **Done** |
-| 4 | **GPU tuning on one GPU** | Clear yes or no: can we serve 2x the users? | about 4 | **Next** |
-| 5 | Best answer quality | Strong search and answer models | about 5 | |
-| 6 | Many GPUs | 4 GPUs, briefly 8 | about 20 | Only if stage 4 says yes |
-| 7 | Final report and demo | One document, code, webpage | 0 | |
+**In one line:** the whole RAG works on your PC with small models. Next we tune the generation step on the GPU, then upgrade retrieval, then scale to several GPUs.
 
-**Total: about 29 GPU hours, about $65** (estimates, at $2.24 per GPU per hour). You approve each paid stage before it starts.
+## 1. The RAG pipeline: what's done
 
-## 2. Architecture
+**Indexing (once per document)**
+
+| RAG step | How ours works | Status |
+|---|---|---|
+| Ingestion | 50 FDA slide decks and 2 medical books, 2,313 pages | Done |
+| Parsing | Page text by OCR; 715 charts, pictures and tables cut out | Done |
+| Chunking | **One page = one chunk**, so a chart stays with its title and notes | Done |
+| Text embedding | mxbai-edge-colbert: 548,114 vectors, about 237 per page | Done |
+| Image embedding | Page pictures turned into vectors, to find charts by how they look | **Not yet: made at the end of step A** |
+| Vector store | One SQLite file, `data/rag.db`, 992 MB, with pages, figures and vectors | Done |
+
+**Answering (every question)**
+
+| RAG step | How ours works | Status |
+|---|---|---|
+| Retrieval | Finds the best 20 pages by text | Works; image search still missing |
+| Re-ranking | A small model picks the best 3 of those 20 | Works, but **doesn't improve results** |
+| Augmentation | The prompt gets the 3 **page pictures** and a list of their figures | Done |
+| Generation | Qwen3-VL looks at the pages and writes the answer | Works with the 2B model; 8B on the GPU next |
+| Output | Text, the chart or table, and sources, on a webpage | Done |
+
+**Example that works today:** "What was the first cycle CR rate for the FY2015 cohort?" gives "71%", with the right table shown.
+
+## 2. Where it stands in numbers
+
+| What | Now | Target |
+|---|---|---|
+| Retrieval: a correct page is in the top 3 | 78% | 95% |
+| Generation: answers that are correct | Not measured yet | 65%, about the best published system on this data |
+| Time per answer | about 90 s on this PC, nearly all generation | First word within 2 s on the GPU |
+| Users at once per GPU | Not measured yet | 2x default vLLM |
+
+**The two weak spots:** generation is slow without a GPU, and retrieval misses a correct page for about 1 question in 5.
+
+## 3. The test questions
+
+**364 English questions, all with a reference answer and their correct pages.** They come from the public ViDoRe V3 benchmark.
+
+| What we have | Number |
+|---|---|
+| Written by people / by AI | 182 / 182 |
+| Involve a chart, table, infographic or image | 219 |
+| Can only be answered from a visual | 21 |
+| Correct pages per question | 4.8 on average, marked by people and graded |
+| Reference answer length | 43 words (median) |
+| For choosing settings / for final scores | 100 / 264 |
+
+One question can involve several kinds: 97 infographics, 88 tables, 71 charts, 47 images. The same questions also exist in French, Spanish, Italian, German and Portuguese, which we don't use.
+
+**How far can we trust the answers?** People wrote the original answers, and an AI merged them into one. I checked 50 against their pages: **3 are wrong and 3 are partly unsupported**. We leave out the 3 wrong ones, and expect even a perfect system to score about 94%. Details are in [answer_check.md](experiments/quality/answer_check.md).
+
+**What's missing:** every question has an answer in the documents, so none directly tests whether the model admits "not in the pages". For 67 questions our search found no correct page, and we'll use those to see if it admits that or makes something up.
+
+## 4. What happens next
+
+**Step A. Tune generation on one GPU, then make the image embeddings (about 5 hours, $11).**
+- The speed test needs no new embeddings. The text embeddings already found 3 pages for each question, and the GPU reads those page pictures and writes the answers.
+- Simulated users ask with 1 to 128 questions going at once.
+- We compare vLLM's default settings with a compressed model, smaller page pictures, reuse of pages already read, bigger reading steps, and SGLang.
+- **After the speed test, on the same machine:** make image embeddings for all 2,313 pages with `tomoro-colqwen3-embed-4b` (its licence allows business use) and save them in `rag.db`. It runs separately, so it can't disturb the speed results. Up to 1.9 GB, about 30 to 60 minutes.
+- **Result:** how many users one GPU can serve, before and after tuning. At 2x or more, we go on to several GPUs.
+
+**Step B. Improve retrieval and answers (about 4 hours, $9).**
+- Merge text and image search, and replace the weak re-ranker with a stronger one, or drop it.
+- Compare answer models (8B, 30B, 32B), and score the answers against the reference answers.
+- **Result:** the final RAG, with measured retrieval and answer quality.
+
+**Step C. Scale to many users (about 20 GPU hours, $45). Only if step A succeeds.**
+- Run 4 GPUs, briefly 8, and send questions about the same pages to the same GPU.
+- **Result:** total users served, and cost per 1,000 questions.
+
+**Step D. Final report and demo webpage.** No GPU.
+
+GPU hours and costs are estimates. You approve each paid step.
+
+## 5. Who does what for step A
+
+| # | Who | Action |
+|---|---|---|
+| 1 | You | Push the repo to a private GitHub repo |
+| 2 | You | Start an AWS `g6e.2xlarge`, clone the repo, copy `data/rag.db` into its `data` folder |
+| 3 | You | Run `gpu.sh setup`, then `gpu.sh start trial`, and send me the last log lines |
+| 4 | Me | Check the trial, which tries both engines and 8 image embeddings, and fix any problem |
+| 5 | You | Run `gpu.sh start full` (up to 3 hours, in the background), then `gpu.sh start embed`; copy the results and the new `rag.db` back; stop the machine |
+| 6 | Me | Study the logs, compare 50 answers from the default and best setups, and tell you yes or no |
+
+Exact commands are in [experiments/serving/README.md](experiments/serving/README.md).
+
+## 6. Checks
+
+- **Before the paid run:** the trial must end with "Everything worked."
+- **After it:** the default setup, run at the start and again at the end, must give similar results. If not, the comparison can't be trusted.
+- **Answers:** the best setup may have at most 2 more wrong answers out of 50 than the default.
+- **Image embeddings:** every page has them exactly once, and the text embeddings are unchanged.
+
+---
+
+# Technical details
+
+## 7. Architecture
 
 **Adding documents (once)**
 
@@ -47,7 +138,7 @@ users -> web server + search + rag.db -> router -> GPU 1: answer model
 
 Only the web server opens the database. The answer GPUs receive the page pictures inside each request, so adding a GPU never means copying the data.
 
-## 3. Where the data is stored
+## 8. Where the data is stored
 
 **One SQLite file, `rag.db`, on the server's disk.** SQLite is a full database in a single file, with nothing to install or run.
 
@@ -75,7 +166,7 @@ Text and figure sizes are measured. Picture vectors are calculated from the GPU 
 
 **Test questions stay out of it.** They belong to the experiments, not the product.
 
-## 4. Code
+## 9. Code
 
 ```
 rag/                    THE PRODUCT: only what's needed to run it
@@ -92,7 +183,7 @@ rag/                    THE PRODUCT: only what's needed to run it
 
 experiments/            MEASURING AND TUNING, never needed to run the product
   quality/              test questions, scoring, choosing settings
-  serving/              GPU tuning (stage 4)
+  serving/              GPU tuning and image embeddings (step A)
 
 tests/rag, tests/experiments
 ```
@@ -109,11 +200,7 @@ python -m rag.web                 the webpage
 
 This step loads the FDA collection we have. Adding your own PDFs isn't included; the ingest step will take pages from any source, so it can be added later.
 
-## 5. The documents and questions
-
-50 slide decks from the US Food and Drug Administration (FDA, which approves medicines) and 2 medical books: **2,313 pages**. For testing: **364 questions** with checked answers, 219 about a chart, table or picture. 100 are for choosing settings, 264 for final scores. Source: the public ViDoRe V3 benchmark.
-
-## 6. Input and output (done)
+## 10. Input and output (done)
 
 **Input:** `{"question": "What was the first cycle CR rate for the FY2015 cohort?"}`
 
@@ -128,7 +215,7 @@ This step loads the FDA collection we have. Adding your own PDFs isn't included;
  "sources": [{"number": 1, "page_id": 930, "document": "...", "page": 14, "image": "/pages/930.jpg"}]}
 ```
 
-## 7. Models
+## 11. Models
 
 Search scores are nDCG@10 on this data: how well the top 10 pages are ordered, 100 is perfect.
 
@@ -136,13 +223,13 @@ Search scores are nDCG@10 on this data: how well the top 10 pages are ordered, 1
 |---|---|---|---|
 | Text search | mxbai-edge-colbert 32M | Same | 62.6; an 8B model gets 62.4 |
 | Picture search | None yet | tomoro-colqwen3 4B | Licence allows business use; no score on this data yet. The best published one (nemotron 3B, 67.6) is research-only |
-| Re-ranking | mxbai-rerank-xsmall | zerank-2 4B | The small one looked good on the 100 tuning questions (correct page in top 3: 83% to 91%) but **did not help on the 264 final ones (78.8% to 78.0%)**, so it must be replaced or dropped in stage 5. zerank-2 added 11.3 points in published tests |
-| Answers | Qwen3-VL-2B | Qwen3-VL-8B, compared with 30B and 32B in stage 5 | 8B leaves the most room for users |
+| Re-ranking | mxbai-rerank-xsmall | zerank-2 4B | The small one looked good on the 100 tuning questions (correct page in top 3: 83% to 91%) but **did not help on the 264 final ones (78.8% to 78.0%)**, so it must be replaced or dropped in step B. zerank-2 added 11.3 points in published tests |
+| Answers | Qwen3-VL-2B | Qwen3-VL-8B, compared with 30B and 32B in step B | 8B leaves the most room for users |
 | Figure finder | docling-layout-heron | Same | Nearly all correct on 50 pages |
 
 Changing a model is one line in `rag/config.py`.
 
-## 8. Stage 4: GPU tuning on one GPU
+## 12. The speed test in step A
 
 Simulated users send our 364 questions, each with its 3 pages, to **one L40S running Qwen3-VL-8B**. Only the answer step is tested, because it is the slow part: 84 of 86 seconds in our first test.
 
@@ -169,21 +256,7 @@ Each runs with 1, 8, 16, 24, 32, 48, 64, 96 and 128 users, until it is too slow.
 
 **Decision:** **yes** at 2x the users or more; **partly** at 1.3x to 2x, and you decide; **no** below 1.3x, and we don't pay for more GPUs. Answers must stay as good: at most 2 extra wrong out of 50 that I check, 25 of them about charts and tables.
 
-## 9. Stage 5: best answer quality (one GPU)
-
-1. Make picture vectors for all pages and save them in `rag.db`.
-2. Compare text, picture and merged search with the strong re-ranker. Choose on 100 questions, score on 264.
-3. Compare the 8B, 30B and 32B answer models. 8B wins if it is close.
-4. A strong model scores all answers; I check 50 of its decisions by hand.
-5. Re-run the best stage 4 setup with the final models.
-
-## 10. Stage 6: many GPUs
-
-1. Run 1, 2 and 4 GPUs, then briefly 8. Does twice the GPUs give twice the users?
-2. Compare normal routing with page-aware routing that already exists. Our earlier simulation, on other data, found no gain from building our own.
-3. Test a rush on a few documents, and turn one GPU off to check users still get answers.
-
-## 11. What we measure
+## 13. What we measure
 
 | Metric | Meaning | Target |
 |---|---|---|
@@ -196,7 +269,3 @@ Each runs with 1, 8, 16, 24, 32, 48, 64, 96 and 128 users, until it is too slow.
 | Right figure shown | The chart is the one that answers it | 90% |
 
 I proposed these targets. The speed and user targets may change after the first measurement.
-
-## 12. Next: run stage 4
-
-The scripts are ready and rehearsed against a fake server. The steps are in [experiments/serving/README.md](experiments/serving/README.md).
